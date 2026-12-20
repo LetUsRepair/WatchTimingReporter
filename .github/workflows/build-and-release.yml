@@ -78,13 +78,14 @@ jobs:
       QT_VERSION: '6.8.3'
     steps:
       - uses: actions/checkout@v4
-
+      
       - name: Install Linux System Dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential ninja-build libgl1-mesa-dev libxkbcommon-x11-0 \
             libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
-            libxcb-inerama0 libxcb-xfixes0 libxcb-shape0 libegl1 libfuse2 file desktop-file-utils
+            libxcb-xinerama0 libxcb-cursor0 libxcb-xfixes0 libxcb-shape0 libegl1 \
+            libfuse2 file desktop-file-utils
 
       - name: Install Qt 6 (Linux x64)
         uses: jurplel/install-qt-action@v4
