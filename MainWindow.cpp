@@ -194,7 +194,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     autoSummaryCheck_->setChecked(true);
     summaryEdit_ = new QTextEdit(this);
     summaryEdit_->setMaximumHeight(75);
-    summaryEdit_->setReadOnly(true);
+    summaryEdit_->setReadOnly(false);
 
     connect(autoSummaryCheck_, &QCheckBox::toggled, this, [this](bool checked) {
         summaryEdit_->setReadOnly(checked);

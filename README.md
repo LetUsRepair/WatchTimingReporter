@@ -44,9 +44,7 @@ Pre-compiled binaries for **Windows (64-bit)** and **Linux (x86_64)** are publis
 
 ## Report Preview (Screenshot)
 
-(Coming Soon...)
-
-<!-- ![Sample Positional Timing Report](docs/report-preview.png) -->
+![Sample Positional Timing Report](preview_rep.jpg) 
 
 ---
 
