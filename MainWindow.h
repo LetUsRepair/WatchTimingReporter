@@ -32,6 +32,17 @@ struct ComputedStats {
     bool beatOk = false;
 };
 
+struct WorkshopSettings {
+    QString sectionHeader = "SERVICED BY";
+    QString company;
+    QString technician;
+    QString place;       // Used on the bottom-left "Place, Date" signature line
+    QString address;
+    QString contact;
+    QString extra;       // e.g. Org.nr, website, certification
+    bool prefillPlaceDate = true;
+};
+
 class MainWindow : public QMainWindow {
     Q_OBJECT
 
@@ -43,12 +54,21 @@ private slots:
     void onClearPhoto();
     void onStandardChanged(int index);
     void recalculateStats();
+    void onOpenSettings();
     void onGeneratePdf();
 
 private:
+    void loadWorkshopSettings();
+    void saveWorkshopSettings() const;
+    QString settingsFilePath() const;
+    void updateTechnicianBadge();
+
     ComputedStats currentStats() const;
     QString buildAutoSummary(const ComputedStats& s) const;
     bool renderPdf(const QString& filePath);
+
+    WorkshopSettings workshop_;
+    QLabel* techStatusLabel_;
 
     // Header & Customer
     QDateEdit* reportDateEdit_;

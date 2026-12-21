@@ -5,20 +5,26 @@
 #include <QGridLayout>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QDir>
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QPdfWriter>
 #include <QPainter>
 #include <QPageSize>
 #include <QPageLayout>
-#include <QTextDocument>
 #include <QLocale>
 #include <algorithm>
 #include <cmath>
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     setWindowTitle(QString("Watch Positional Timing Reporter v%1").arg(APP_VERSION));
-    resize(880, 780);
+    resize(900, 800);
+
+    loadWorkshopSettings();
 
     auto* central = new QWidget(this);
     setCentralWidget(central);
@@ -34,9 +40,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     reportDateEdit_->setDisplayFormat("yyyy-MM-dd");
     reportDateEdit_->setCalendarPopup(true);
 
-    customerEdit_ = new QLineEdit("Customer Information", this);
+    customerEdit_ = new QLineEdit("Customer Name", this);
     headerWatchEdit_ = new QLineEdit("Watch Information", this);
-    serialEdit_ = new QLineEdit("SerialNo", this);
+    serialEdit_ = new QLineEdit("#SerialNo", this);
 
     custForm->addRow("Report Date:", reportDateEdit_);
     custForm->addRow("Customer:", customerEdit_);
@@ -65,14 +71,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     mainLayout->addLayout(topRow);
 
     // --- 2. Technical Specifications & Target Thresholds ---
-    auto* techGroup = new QGroupBox("Movement && Test Parameters", this);
+    auto* techGroup = new QGroupBox("Movement && Test Settings/Conditions", this);
     auto* techGrid = new QGridLayout(techGroup);
 
     watchModelEdit_ = new QLineEdit("Watch Model", this);
     caliberEdit_ = new QLineEdit("Movement Caliber", this);
 
     standardCombo_ = new QComboBox(this);
-    standardCombo_->addItems({"Good quality", "Chronometer / High grade", "Vintage / Everyday", "New in Box (NIB)", "Complete in Box (CIB)", "Polished Case", "Unpolished", "Custom"});
+    standardCombo_->addItems({"New in Box", "Complete in Box", "Superb Quality", "Good quality", "Chronometer / High grade", "Vintage / Everyday", "Custom"});
 
     beatCombo_ = new QComboBox(this);
     beatCombo_->setEditable(true);
@@ -96,14 +102,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     calibrationSpin_->setSuffix(" s/d");
     calibrationSpin_->setValue(0.03);
 
-    techGrid->addWidget(new QLabel("Watch:"), 0, 0);       techGrid->addWidget(watchModelEdit_, 0, 1);
-    techGrid->addWidget(new QLabel("Lift angle:"), 0, 2);  techGrid->addWidget(liftAngleSpin_, 0, 3);
-    techGrid->addWidget(new QLabel("Caliber:"), 1, 0);     techGrid->addWidget(caliberEdit_, 1, 1);
-    techGrid->addWidget(new QLabel("Tested:"), 1, 2);      techGrid->addWidget(testedDateTimeEdit_, 1, 3);
-    techGrid->addWidget(new QLabel("Standard:"), 2, 0);    techGrid->addWidget(standardCombo_, 2, 1);
-    techGrid->addWidget(new QLabel("Per position:"), 2, 2);techGrid->addWidget(perPositionEdit_, 2, 3);
-    techGrid->addWidget(new QLabel("Beat:"), 3, 0);        techGrid->addWidget(beatCombo_, 3, 1);
-    techGrid->addWidget(new QLabel("Calibration:"), 3, 2); techGrid->addWidget(calibrationSpin_, 3, 3);
+    techGrid->addWidget(new QLabel("Watch Model:"), 0, 0);        techGrid->addWidget(watchModelEdit_, 0, 1);
+    techGrid->addWidget(new QLabel("Lift Angle:"), 0, 2);   techGrid->addWidget(liftAngleSpin_, 0, 3);
+    techGrid->addWidget(new QLabel("Movement Caliber:"), 1, 0);      techGrid->addWidget(caliberEdit_, 1, 1);
+    techGrid->addWidget(new QLabel("Tested Date:"), 1, 2);       techGrid->addWidget(testedDateTimeEdit_, 1, 3);
+    techGrid->addWidget(new QLabel("Standard:"), 2, 0);     techGrid->addWidget(standardCombo_, 2, 1);
+    techGrid->addWidget(new QLabel("Per position:"), 2, 2); techGrid->addWidget(perPositionEdit_, 2, 3);
+    techGrid->addWidget(new QLabel("BPH:"), 3, 0);         techGrid->addWidget(beatCombo_, 3, 1);
+    techGrid->addWidget(new QLabel("Calibration:"), 3, 2);  techGrid->addWidget(calibrationSpin_, 3, 3);
 
     // Target spinboxes row
     targetRateSpin_ = new QDoubleSpinBox(this);
@@ -121,11 +127,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     auto* targetLayout = new QHBoxLayout();
     targetLayout->addWidget(new QLabel("<b>Targets:</b> Avg Rate"));
     targetLayout->addWidget(targetRateSpin_);
-    targetLayout->addWidget(new QLabel("Max Pos. Diff"));
+    targetLayout->addWidget(new QLabel("Max Positional Diff"));
     targetLayout->addWidget(targetDeltaSpin_);
     targetLayout->addWidget(new QLabel("Min Amplitude"));
     targetLayout->addWidget(targetMinAmpSpin_);
-    targetLayout->addWidget(new QLabel("Max Beat Err"));
+    targetLayout->addWidget(new QLabel("Max Beat Error"));
     targetLayout->addWidget(targetBeatSpin_);
     techGrid->addLayout(targetLayout, 4, 0, 1, 4);
 
@@ -144,8 +150,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         "Dial up (DU)", "Dial down (DD)", "Crown up (CU)",
         "Crown down (CD)", "Crown left (CL)", "Crown right (CR)"
     };
-    const double defaultRates[6] = {-1.0, -2.0, -3.0, -4.0, -5.0, -6.0};
-    const int defaultAmps[6]     = {296, 297, 298, 299, 300, 301};
+    const double defaultRates[6] = {-0.1, -0.2, -0.3, -0.4, -0.5, -0.6};
+    const int defaultAmps[6]     = {295, 296, 297, 298, 299, 300};
     const double defaultBeats[6] = {0.1, 0.2, 0.3, 0.4, 0.5, 0.6};
 
     for (int i = 0; i < 6; ++i) {
@@ -188,7 +194,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     mainLayout->addWidget(posGroup);
 
     // --- 4. Summary Paragraph ---
-    auto* sumGroup = new QGroupBox("Report Summary Text", this);
+    auto* sumGroup = new QGroupBox("Report Summary", this);
     auto* sumLayout = new QVBoxLayout(sumGroup);
     autoSummaryCheck_ = new QCheckBox("Auto-generate plain-English summary from measurements", this);
     autoSummaryCheck_->setChecked(true);
@@ -205,9 +211,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     sumLayout->addWidget(summaryEdit_);
     mainLayout->addWidget(sumGroup);
 
-    // --- 5. Bottom Right Action Button ---
+    // --- 5. Bottom Bar (Settings on Left, Generate PDF on Right) ---
     auto* bottomBar = new QHBoxLayout();
-    bottomBar->addWidget(new QLabel(QString("Version %1").arg(APP_VERSION)));
+
+    auto* settingsBtn = new QPushButton("Technician / Workshop Settings...", this);
+    settingsBtn->setMinimumHeight(38);
+    connect(settingsBtn, &QPushButton::clicked, this, &MainWindow::onOpenSettings);
+    bottomBar->addWidget(settingsBtn);
+
+    techStatusLabel_ = new QLabel(this);
+    techStatusLabel_->setStyleSheet("color: #555; padding-left: 8px;");
+    bottomBar->addWidget(techStatusLabel_);
+
     bottomBar->addStretch();
 
     auto* generateBtn = new QPushButton("Generate PDF Report...", this);
@@ -227,7 +242,127 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(targetMinAmpSpin_, &QSpinBox::valueChanged, this, &MainWindow::recalculateStats);
     connect(targetBeatSpin_, &QDoubleSpinBox::valueChanged, this, &MainWindow::recalculateStats);
 
-    onStandardChanged(0); // Initialize "Good quality" targets and compute stats
+    updateTechnicianBadge();
+    onStandardChanged(0);
+}
+
+QString MainWindow::settingsFilePath() const {
+    QString configDir = QStandardPaths::writableLocation(QStandardPaths::AppConfigLocation);
+    QDir().mkpath(configDir);
+    return QDir(configDir).filePath("settings.ini");
+}
+
+void MainWindow::loadWorkshopSettings() {
+    QSettings s(settingsFilePath(), QSettings::IniFormat);
+    workshop_.sectionHeader    = s.value("workshop/sectionHeader", "SERVICED BY").toString();
+    workshop_.company          = s.value("workshop/company", "").toString();
+    workshop_.technician       = s.value("workshop/technician", "").toString();
+    workshop_.place            = s.value("workshop/place", "").toString();
+    workshop_.address          = s.value("workshop/address", "").toString();
+    workshop_.contact          = s.value("workshop/contact", "").toString();
+    workshop_.extra            = s.value("workshop/extra", "").toString();
+    workshop_.prefillPlaceDate = s.value("workshop/prefillPlaceDate", true).toBool();
+}
+
+void MainWindow::saveWorkshopSettings() const {
+    QSettings s(settingsFilePath(), QSettings::IniFormat);
+    s.setValue("workshop/sectionHeader", workshop_.sectionHeader);
+    s.setValue("workshop/company", workshop_.company);
+    s.setValue("workshop/technician", workshop_.technician);
+    s.setValue("workshop/place", workshop_.place);
+    s.setValue("workshop/address", workshop_.address);
+    s.setValue("workshop/contact", workshop_.contact);
+    s.setValue("workshop/extra", workshop_.extra);
+    s.setValue("workshop/prefillPlaceDate", workshop_.prefillPlaceDate);
+    s.sync();
+}
+
+void MainWindow::updateTechnicianBadge() {
+    QStringList parts;
+    if (!workshop_.company.trimmed().isEmpty()) parts << workshop_.company.trimmed();
+    if (!workshop_.technician.trimmed().isEmpty()) parts << workshop_.technician.trimmed();
+
+    if (parts.isEmpty()) {
+        techStatusLabel_->setText(QString("v%1  |  No technician/company configured yet").arg(APP_VERSION));
+    } else {
+        techStatusLabel_->setText(QString("v%1  |  Active: %2").arg(APP_VERSION, parts.join(" — ")));
+    }
+}
+
+void MainWindow::onOpenSettings() {
+    QDialog dlg(this);
+    dlg.setWindowTitle("Technician & Workshop Settings");
+    dlg.setMinimumWidth(460);
+
+    auto* vbox = new QVBoxLayout(&dlg);
+
+    auto* infoLbl = new QLabel(
+        "These details appear on the top-right of the report card and under the signature line. "
+        "Leave any optional field blank to hide it from the PDF.", &dlg);
+    infoLbl->setWordWrap(true);
+    infoLbl->setStyleSheet("color: #555; margin-bottom: 6px;");
+    vbox->addWidget(infoLbl);
+
+    auto* form = new QFormLayout();
+
+    auto* headerEdit  = new QLineEdit(workshop_.sectionHeader, &dlg);
+    headerEdit->setPlaceholderText("e.g. SERVICED BY or WATCHMAKER");
+
+    auto* companyEdit = new QLineEdit(workshop_.company, &dlg);
+    companyEdit->setPlaceholderText("Optional — e.g. Nordic Horology AS");
+
+    auto* techEdit    = new QLineEdit(workshop_.technician, &dlg);
+    techEdit->setPlaceholderText("e.g. John Doe");
+
+    auto* placeEdit   = new QLineEdit(workshop_.place, &dlg);
+    placeEdit->setPlaceholderText("City / town for signature line — e.g. Lincoln, Nebraska");
+
+    auto* addrEdit    = new QLineEdit(workshop_.address, &dlg);
+    addrEdit->setPlaceholderText("Optional — street address or country");
+
+    auto* contactEdit = new QLineEdit(workshop_.contact, &dlg);
+    contactEdit->setPlaceholderText("Optional — email, phone, or website");
+
+    auto* extraEdit   = new QLineEdit(workshop_.extra, &dlg);
+    extraEdit->setPlaceholderText("Optional — Org.nr / registration / notes");
+
+    auto* prefillCheck = new QCheckBox("Pre-fill Place and Report Date above the bottom-left line", &dlg);
+    prefillCheck->setChecked(workshop_.prefillPlaceDate);
+
+    form->addRow("Card Header:", headerEdit);
+    form->addRow("Company:", companyEdit);
+    form->addRow("Technician Name:", techEdit);
+    form->addRow("Place / City:", placeEdit);
+    form->addRow("Address:", addrEdit);
+    form->addRow("Contact:", contactEdit);
+    form->addRow("Extra Line:", extraEdit);
+    vbox->addLayout(form);
+    vbox->addWidget(prefillCheck);
+
+    auto* pathNote = new QLabel(QString("<small>Saved to: %1</small>").arg(settingsFilePath()), &dlg);
+    pathNote->setStyleSheet("color: #777; margin-top: 6px;");
+    pathNote->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    vbox->addWidget(pathNote);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dlg);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    vbox->addWidget(buttons);
+
+    if (dlg.exec() == QDialog::Accepted) {
+        QString hdr = headerEdit->text().trimmed();
+        workshop_.sectionHeader    = hdr.isEmpty() ? "SERVICED BY" : hdr;
+        workshop_.company          = companyEdit->text().trimmed();
+        workshop_.technician       = techEdit->text().trimmed();
+        workshop_.place            = placeEdit->text().trimmed();
+        workshop_.address          = addrEdit->text().trimmed();
+        workshop_.contact          = contactEdit->text().trimmed();
+        workshop_.extra            = extraEdit->text().trimmed();
+        workshop_.prefillPlaceDate = prefillCheck->isChecked();
+
+        saveWorkshopSettings();
+        updateTechnicianBadge();
+    }
 }
 
 void MainWindow::onSelectPhoto() {
@@ -253,7 +388,7 @@ void MainWindow::onClearPhoto() {
 }
 
 void MainWindow::onStandardChanged(int index) {
-    if (index == 0) { // Good quality (matches dummy report)
+    if (index == 0) { // Good quality
         targetRateSpin_->setValue(10.0);
         targetDeltaSpin_->setValue(20.0);
         targetMinAmpSpin_->setValue(220);
@@ -386,10 +521,11 @@ bool MainWindow::renderPdf(const QString& filePath) {
     p.setRenderHint(QPainter::SmoothPixmapTransform, true);
 
     const int W = writer.width();
+    const int H = writer.height();
     const int marginX = 165;
     const int contentW = W - 2 * marginX;
 
-    // Color Palette matching your mockup
+    // Color Palette
     const QColor colTextDark("#1f1f1f");
     const QColor colMuted("#686c73");
     const QColor colGold("#a87d2d");
@@ -410,7 +546,7 @@ bool MainWindow::renderPdf(const QString& filePath) {
     QFont fDisclaimer(fontFamily, 8, QFont::Normal);
     QFont fMetricVal(fontFamily, 10, QFont::Bold);
 
-    int y = 175;
+    int y = 160;
 
     // --- Title & Date ---
     p.setFont(fTitle);
@@ -422,54 +558,100 @@ bool MainWindow::renderPdf(const QString& filePath) {
     QString dateStr = QLocale::c().toString(reportDateEdit_->date(), "MMMM d, yyyy");
     p.drawText(QRect(marginX, y, contentW, 90), Qt::AlignRight | Qt::AlignTop, dateStr);
 
-    y += 140;
+    y += 135;
     // Gold Horizontal Rule
     p.setPen(QPen(colGold, 4));
     p.drawLine(marginX, y, marginX + contentW, y);
-    y += 35;
+    y += 32;
 
-    // --- Customer & Watch Card ---
-    const int cardH = 440;
+    // --- Customer & Watch + Watchmaker Info Card ---
+    // Collect non-empty technician/workshop lines first so card height adapts cleanly
+    QStringList workshopLines;
+    if (!workshop_.company.isEmpty())    workshopLines << workshop_.company;
+    if (!workshop_.technician.isEmpty()) {
+        // If both Company and Technician are set, prefix or display cleanly
+        workshopLines << (workshop_.company.isEmpty()
+                              ? workshop_.technician
+                              : QString("Tech: %1").arg(workshop_.technician));
+    }
+    if (!workshop_.address.isEmpty())    workshopLines << workshop_.address;
+    if (!workshop_.contact.isEmpty())    workshopLines << workshop_.contact;
+    if (!workshop_.extra.isEmpty())      workshopLines << workshop_.extra;
+
+    const int cardH = std::max(440, 150 + static_cast<int>(workshopLines.size()) * 58);
     QRect cardRect(marginX, y, contentW, cardH);
     p.setPen(QPen(colBorder, 2));
     p.setBrush(Qt::white);
     p.drawRect(cardRect);
 
-    int cardPad = 45;
+    const int cardPad = 45;
+
+    QPixmap watchPix;
+    if (!photoPath_.isEmpty()) {
+        watchPix.load(photoPath_);
+    }
+    const bool hasPhoto = !watchPix.isNull();
+    const int photoAreaW = hasPhoto ? 520 : 0;
+
+    // Left Side: CUSTOMER & WATCH
     int cy = y + cardPad;
     p.setFont(fSection);
     p.setPen(colGold);
     p.drawText(marginX + cardPad, cy + 28, "CUSTOMER & WATCH");
     cy += 70;
 
-    const int labelColW = 310;
+    const int labelColW = 250;
+    const int leftValW = hasPhoto ? 560 : 780;
     auto drawCardRow = [&](const QString& lbl, const QString& val) {
         p.setFont(fLabel);
         p.setPen(colMuted);
         p.drawText(QRect(marginX + cardPad, cy, labelColW, 55), Qt::AlignLeft | Qt::AlignVCenter, lbl);
         p.setFont(fValBold);
         p.setPen(colTextDark);
-        p.drawText(QRect(marginX + cardPad + labelColW, cy, 900, 55), Qt::AlignLeft | Qt::AlignVCenter, val);
+        p.drawText(QRect(marginX + cardPad + labelColW, cy, leftValW, 55), Qt::AlignLeft | Qt::AlignVCenter, val);
         cy += 68;
     };
 
     drawCardRow("Customer", customerEdit_->text());
     drawCardRow("Watch", headerWatchEdit_->text());
-    drawCardRow("SerialNo", serialEdit_->text());
+    drawCardRow("Case serial", serialEdit_->text());
 
-    // Optional Watch Image on Right of Card
-    if (!photoPath_.isEmpty()) {
-        QPixmap pix(photoPath_);
-        if (!pix.isNull()) {
-            QRect imgBox(marginX + contentW - 560, y + 28, 520, cardH - 56);
-            QPixmap scaled = pix.scaled(imgBox.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
-            int ix = imgBox.x() + (imgBox.width() - scaled.width()) / 2;
-            int iy = imgBox.y() + (imgBox.height() - scaled.height()) / 2;
-            p.drawPixmap(ix, iy, scaled);
+    // Right Side (or left of photo if present): SERVICED BY (Right-Aligned)
+    if (!workshopLines.isEmpty()) {
+        int infoRightEdge = marginX + contentW - cardPad - (hasPhoto ? (photoAreaW + 35) : 0);
+        int infoBoxW = hasPhoto ? 680 : 880;
+        int infoLeftX = infoRightEdge - infoBoxW;
+
+        int wy = y + cardPad;
+        p.setFont(fSection);
+        p.setPen(colGold);
+        p.drawText(QRect(infoLeftX, wy, infoBoxW, 36), Qt::AlignRight | Qt::AlignVCenter,
+                   workshop_.sectionHeader.toUpper());
+        wy += 68;
+
+        for (int i = 0; i < workshopLines.size(); ++i) {
+            const bool isPrimary = (i == 0);
+            p.setFont(isPrimary ? fValBold : fValReg);
+            p.setPen(isPrimary ? colTextDark : colMuted);
+            p.drawText(QRect(infoLeftX, wy, infoBoxW, 52), Qt::AlignRight | Qt::AlignVCenter, workshopLines[i]);
+            wy += 56;
         }
     }
 
-    y += cardH + 70;
+    // Optional Watch Image on Far Right of Card
+    if (hasPhoto) {
+        int divX = marginX + contentW - cardPad - photoAreaW - 15;
+        p.setPen(QPen(QColor("#eceef0"), 2));
+        p.drawLine(divX, y + 32, divX, y + cardH - 32);
+
+        QRect imgBox(marginX + contentW - cardPad - photoAreaW + 10, y + 28, photoAreaW - 10, cardH - 56);
+        QPixmap scaled = watchPix.scaled(imgBox.size(), Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        int ix = imgBox.x() + (imgBox.width() - scaled.width()) / 2;
+        int iy = imgBox.y() + (imgBox.height() - scaled.height()) / 2;
+        p.drawPixmap(ix, iy, scaled);
+    }
+
+    y += cardH + 55;
 
     // --- 2-Column Metadata Grid ---
     int col1X = marginX;
@@ -485,43 +667,43 @@ bool MainWindow::renderPdf(const QString& filePath) {
         p.setFont(fValReg); p.setPen(colTextDark);
         p.drawText(QRect(col1X + metaLabelW, y, metaValW, 55), Qt::AlignLeft | Qt::AlignVCenter, v1);
         p.drawText(QRect(col2X + metaLabelW, y, metaValW, 55), Qt::AlignLeft | Qt::AlignVCenter, v2);
-        y += 68;
+        y += 65;
     };
 
     QString calStr = QString("%1%2 s/d")
                          .arg(calibrationSpin_->value() >= 0 ? "+" : "")
                          .arg(calibrationSpin_->value(), 0, 'f', 2);
 
-    drawMetaRow("Watch", watchModelEdit_->text(),
-                "Lift angle", QString("%1°").arg(liftAngleSpin_->value(), 0, 'f', (std::fmod(liftAngleSpin_->value(), 1.0) == 0.0 ? 0 : 1)));
-    drawMetaRow("Caliber", caliberEdit_->text(),
-                "Tested", testedDateTimeEdit_->dateTime().toString("yyyy-MM-dd HH:mm"));
+    drawMetaRow("Watch Model", watchModelEdit_->text(),
+                "Lift Angle", QString("%1°").arg(liftAngleSpin_->value(), 0, 'f', (std::fmod(liftAngleSpin_->value(), 1.0) == 0.0 ? 0 : 1)));
+    drawMetaRow("Movement Caliber", caliberEdit_->text(),
+                "Tested Date", testedDateTimeEdit_->dateTime().toString("yyyy-MM-dd HH:mm"));
     drawMetaRow("Standard", standardCombo_->currentText(),
-                "Per position", perPositionEdit_->text());
-    drawMetaRow("Beat", beatCombo_->currentText(),
+                "Per Position", perPositionEdit_->text());
+    drawMetaRow("BPH", beatCombo_->currentText(),
                 "Calibration", calStr);
 
-    y += 55;
+    y += 45;
 
     // --- Summary Section ---
     p.setFont(fSection);
     p.setPen(colGold);
-    p.drawText(marginX, y + 28, "TECHNICIAN SUMMARY");
-    y += 55;
+    p.drawText(marginX, y + 28, "REPORT SUMMARY");
+    y += 48;
 
     p.setFont(fSummary);
     p.setPen(colTextDark);
     QRect sumRect = p.boundingRect(QRect(marginX, y, contentW, 400), Qt::TextWordWrap, summaryEdit_->toPlainText());
     p.drawText(QRect(marginX, y, contentW, sumRect.height() + 20), Qt::TextWordWrap, summaryEdit_->toPlainText());
-    y += sumRect.height() + 40;
+    y += sumRect.height() + 32;
 
-    QString disclaimer = "The measurements stated in this report are taken at normal room temperature."
-                         "Please not that the numbers will change, depending on how the watch is worn, the ambient temperature and when it was last wound / state of wind.";
+    QString disclaimer = "The readings stated in this report, are readings taken in normal household temperatures and conditions. Please be adviced that temperature, "
+                         "state of the mainspring wind and how the watch is worn, may all affect the watch's timekeeping abilities.";
     p.setFont(fDisclaimer);
     p.setPen(colMuted);
     QRect discRect = p.boundingRect(QRect(marginX, y, contentW, 250), Qt::TextWordWrap, disclaimer);
     p.drawText(QRect(marginX, y, contentW, discRect.height() + 15), Qt::TextWordWrap, disclaimer);
-    y += discRect.height() + 65;
+    y += discRect.height() + 52;
 
     // --- 4 Target Indicator Rows ---
     ComputedStats stats = currentStats();
@@ -547,7 +729,7 @@ bool MainWindow::renderPdf(const QString& filePath) {
         p.setPen(colMuted);
         p.drawText(QRect(marginX + 1590, y, 550, 56), Qt::AlignLeft | Qt::AlignVCenter, targetDesc);
 
-        y += 80;
+        y += 74;
     };
 
     QString avgRateText = QString("%1%2 s/d").arg(stats.avgRate >= 0 ? "+" : "").arg(stats.avgRate, 0, 'f', 1);
@@ -560,21 +742,20 @@ bool MainWindow::renderPdf(const QString& filePath) {
     drawTargetRow("Average beat error", QString("%1 ms").arg(stats.avgBeatError, 0, 'f', 1), stats.beatOk,
                   QString("target under %1 ms").arg(targetBeatSpin_->value(), 0, 'f', 1));
 
-    y += 55;
+    y += 45;
 
     // --- Results by Position Table ---
     p.setFont(fSection);
     p.setPen(colGold);
-    p.drawText(marginX, y + 28, "POSITIONAL RESULTS");
-    y += 50;
+    p.drawText(marginX, y + 28, "RESULTS BY WATCH-POSITION");
+    y += 46;
 
-    const int rowH = 74;
+    const int rowH = 70;
     const int cPosW = 880;
     const int cRateW = 420;
     const int cAmpW = 420;
     const int cBeatW = contentW - cPosW - cRateW - cAmpW;
 
-    // Table Header
     p.setPen(Qt::NoPen);
     p.setBrush(colTableHeader);
     p.drawRect(marginX, y, contentW, rowH);
@@ -609,6 +790,41 @@ bool MainWindow::renderPdf(const QString& filePath) {
         p.drawLine(marginX, y + rowH, marginX + contentW, y + rowH);
         y += rowH;
     }
+
+    // --- Bottom Place/Date (Left) & Signature (Right) ---
+    const int sigLineY = std::max(y + 185, H - 225);
+    const int lineW = 820;
+
+    // 1. Bottom-Left: Place & Date Line
+    if (workshop_.prefillPlaceDate) {
+        QString placeDateText = workshop_.place.isEmpty()
+                                    ? dateStr
+                                    : QString("%1, %2").arg(workshop_.place, dateStr);
+        p.setFont(fValReg);
+        p.setPen(colTextDark);
+        p.drawText(QRect(marginX, sigLineY - 62, lineW, 50), Qt::AlignLeft | Qt::AlignBottom, placeDateText);
+    }
+
+    p.setPen(QPen(colTextDark, 3));
+    p.drawLine(marginX, sigLineY, marginX + lineW, sigLineY);
+
+    p.setFont(fDisclaimer);
+    p.setPen(colMuted);
+    p.drawText(QRect(marginX, sigLineY + 14, lineW, 45), Qt::AlignLeft | Qt::AlignTop, "Place / Date");
+
+    // 2. Bottom-Right: Signature Line
+    const int sigLeftX = marginX + contentW - lineW;
+    p.setPen(QPen(colTextDark, 3));
+    p.drawLine(sigLeftX, sigLineY, sigLeftX + lineW, sigLineY);
+
+    QString signerName = !workshop_.technician.isEmpty() ? workshop_.technician : workshop_.company;
+    QString sigCaption = signerName.isEmpty()
+                             ? QString("Technician / Watchmaker signature")
+                             : QString("Signature — %1").arg(signerName);
+
+    p.setFont(fDisclaimer);
+    p.setPen(colMuted);
+    p.drawText(QRect(sigLeftX, sigLineY + 14, lineW, 45), Qt::AlignRight | Qt::AlignTop, sigCaption);
 
     p.end();
     return true;
